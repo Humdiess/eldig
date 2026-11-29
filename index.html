@@ -70,6 +70,15 @@
             animation: pulseGlow 0.3s ease-out;
         }
 
+        /* Animated signal data flow along SVG wires */
+        @keyframes flowDash {
+            to { stroke-dashoffset: -24; }
+        }
+        .wire-flow {
+            stroke-dasharray: 6 6;
+            animation: flowDash 0.75s linear infinite;
+        }
+
         /* Thin horizontal scrollbar for wide tables */
         .table-scroll::-webkit-scrollbar {
             height: 4px;
@@ -317,6 +326,39 @@
                         Kembali Belajar
                     </button>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- CIRCUIT ZOOM & STEP-BY-STEP FLOW MODAL -->
+    <div id="circuit-modal" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-4">
+        <div class="bg-zinc-900 border border-zinc-700/90 w-full max-w-lg rounded-3xl p-4 sm:p-5 space-y-3.5 shadow-2xl">
+            <div class="flex items-center justify-between gap-2">
+                <div>
+                    <span id="cmodal-badge" class="text-[10px] font-mono font-bold text-cyan-400 uppercase tracking-wider">VISUALISASI RANGKAIAN</span>
+                    <h3 id="cmodal-title" class="text-sm sm:text-base font-extrabold text-white"></h3>
+                </div>
+                <button onclick="closeCircuitModal()" class="p-2 rounded-full bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer">✕</button>
+            </div>
+
+            <!-- Row Selector Pills inside Modal -->
+            <div id="cmodal-row-pills" class="flex flex-wrap gap-1.5"></div>
+
+            <!-- Large SVG Circuit Canvas -->
+            <div id="cmodal-svg-wrap" class="rounded-2xl border border-zinc-700/80 bg-zinc-950 p-3 shadow-inner"></div>
+
+            <!-- Legend -->
+            <div class="flex flex-wrap items-center justify-center gap-3 text-[10px] font-mono text-zinc-400">
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span> Logika 1 / Aktif</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></span> Clock / Aliran Data</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-400 inline-block"></span> Komplemen / Terlarang</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-zinc-600 inline-block"></span> Logika 0 / Non-aktif</span>
+            </div>
+
+            <!-- Step-by-step Signal Travel Explanation -->
+            <div class="bg-zinc-950/90 border border-zinc-800 rounded-2xl p-3 space-y-1">
+                <div class="text-[11px] font-bold text-amber-300">⚡ Perjalanan Sinyal pada Kondisi Ini:</div>
+                <p id="cmodal-step-text" class="text-xs sm:text-sm text-zinc-200 leading-relaxed"></p>
             </div>
         </div>
     </div>
@@ -665,40 +707,40 @@
         let xp = 0;
         let masteredSet = new Set();
         let activeTabs = {}; // tracks active tab per slide ('definisi', 'caraKerja', 'ciriKhas', 'jebakan')
+        let selectedRows = {}; // tracks selected truth table row per slide for live circuit animation
         let soundEnabled = true;
         let currentSlideIndex = 0;
         let currentQuizSlide = null;
 
-        // Initialize Audio Synth with Tone.js
-        let synth = null;
+        // Synthesized SFX via Tone.js (Zero external URLs)
+        let sfxSynth = null;
         function playSfx(type) {
             if (!soundEnabled || typeof Tone === 'undefined') return;
             try {
                 if (Tone.context.state !== 'running') {
                     Tone.start();
                 }
-                if (!synth) {
-                    synth = new Tone.PolySynth(Tone.Synth, {
-                        oscillator: { type: "triangle" },
+                if (!sfxSynth) {
+                    sfxSynth = new Tone.PolySynth(Tone.Synth, {
+                        oscillator: { type: 'triangle' },
                         envelope: { attack: 0.01, decay: 0.12, sustain: 0.05, release: 0.2 }
                     }).toDestination();
-                    synth.volume.value = -10;
+                    sfxSynth.volume.value = -10;
                 }
                 const now = Tone.now();
                 if (type === 'tap') {
-                    synth.triggerAttackRelease("C5", "32n", now);
+                    sfxSynth.triggerAttackRelease('C5', '32n', now);
                 } else if (type === 'like') {
-                    synth.triggerAttackRelease(["E5", "G5", "B5"], "16n", now);
+                    sfxSynth.triggerAttackRelease(['E5', 'G5', 'B5'], '16n', now);
                 } else if (type === 'win') {
-                    synth.triggerAttackRelease("C5", "16n", now);
-                    synth.triggerAttackRelease("E5", "16n", now + 0.07);
-                    synth.triggerAttackRelease("G5", "16n", now + 0.14);
-                    synth.triggerAttackRelease("C6", "8n", now + 0.21);
+                    sfxSynth.triggerAttackRelease('C5', '16n', now);
+                    sfxSynth.triggerAttackRelease('E5', '16n', now + 0.08);
+                    sfxSynth.triggerAttackRelease('G5', '8n', now + 0.16);
                 } else if (type === 'wrong') {
-                    synth.triggerAttackRelease("F3", "16n", now);
+                    sfxSynth.triggerAttackRelease(['D4', 'Eb4'], '8n', now);
                 }
             } catch (e) {
-                // Fail silently if audio context blocked
+                // Ignore audio context autoplay restrictions if triggered before gesture
             }
         }
 
@@ -706,65 +748,62 @@
             soundEnabled = !soundEnabled;
             document.getElementById('sound-icon').textContent = soundEnabled ? '🔊' : '🔇';
             if (soundEnabled) playSfx('tap');
-            showToast(soundEnabled ? "Efek suara aktif 🔊" : "Efek suara dimatikan 🔇");
+            showToast(soundEnabled ? 'Efek suara aktif 🔊' : 'Efek suara dimatikan 🔇');
         }
 
-        // Spawn floating dopamine particles at coordinates or center
-        function spawnParticles(emojis, x, y) {
-            const originX = x || window.innerWidth / 2;
-            const originY = y || window.innerHeight / 2;
-            emojis.forEach((emoji, i) => {
+        // Dopamine Particle & XP System
+        function spawnParticles(emojis, originX, originY) {
+            const x = originX || window.innerWidth / 2;
+            const y = originY || window.innerHeight / 2;
+            emojis.forEach((em, idx) => {
                 const el = document.createElement('div');
-                el.className = 'dopamine-particle text-2xl';
-                el.textContent = emoji;
-                const offsetX = (Math.random() - 0.5) * 90;
-                const offsetY = (Math.random() - 0.5) * 30;
-                el.style.left = `${originX + offsetX}px`;
-                el.style.top = `${originY + offsetY}px`;
-                el.style.animationDelay = `${i * 0.06}s`;
+                el.className = 'dopamine-particle font-extrabold text-lg sm:text-xl text-amber-300 drop-shadow';
+                el.textContent = em;
+                el.style.left = `${x + (idx - 1) * 24}px`;
+                el.style.top = `${y - 10}px`;
                 document.body.appendChild(el);
-                setTimeout(() => el.remove(), 1000);
+                setTimeout(() => el.remove(), 950);
             });
         }
 
-        function addXP(amount, emojis, event) {
-            xp += amount;
+        function addXP(points, emojis, event) {
+            xp += points;
             const xpEl = document.getElementById('xp-display');
             xpEl.textContent = `${xp} XP`;
-            xpEl.parentElement.classList.remove('animate-pop');
-            void xpEl.parentElement.offsetWidth;
-            xpEl.parentElement.classList.add('animate-pop');
-
-            const x = event ? event.clientX : null;
-            const y = event ? event.clientY : null;
-            if (emojis) spawnParticles(emojis, x, y);
+            xpEl.classList.remove('animate-pop');
+            void xpEl.offsetWidth;
+            xpEl.classList.add('animate-pop');
+            if (emojis && emojis.length) {
+                spawnParticles(emojis, event ? event.clientX : null, event ? event.clientY : null);
+            }
         }
 
-        // Render Story Progress Bars & Drawer List
+        // Render Top Story Bars, Counters & Drawer List
         function renderChrome() {
-            const storyBars = document.getElementById('story-bars');
-            storyBars.innerHTML = SLIDES_DATA.map((s, idx) => {
+            const barsEl = document.getElementById('story-bars');
+            barsEl.innerHTML = SLIDES_DATA.map((s, idx) => {
+                const isMastered = masteredSet.has(s.id);
+                const isCurrent = idx === currentSlideIndex;
                 let bgClass = 'bg-zinc-700/70';
-                if (masteredSet.has(s.id)) bgClass = 'bg-emerald-400';
-                else if (idx === currentSlideIndex) bgClass = 'bg-white';
-                else if (idx < currentSlideIndex) bgClass = 'bg-zinc-400';
-
-                return `<button onclick="scrollToSlide(${idx})" aria-label="Slide ${idx+1}" class="h-1 flex-1 rounded-full transition-all duration-300 cursor-pointer ${bgClass}"></button>`;
+                if (isCurrent) bgClass = 'bg-white shadow-sm';
+                else if (isMastered) bgClass = 'bg-emerald-400';
+                return `<button onclick="scrollToSlide(${idx})" aria-label="Slide ${idx + 1}" class="h-1 flex-1 rounded-full transition-all duration-300 cursor-pointer ${bgClass}"></button>`;
             }).join('');
 
+            document.getElementById('xp-display').textContent = `${xp} XP`;
             document.getElementById('mastered-count').textContent = `${masteredSet.size}/${SLIDES_DATA.length}`;
 
             const drawerList = document.getElementById('drawer-list');
             drawerList.innerHTML = SLIDES_DATA.map((s, idx) => {
-                const isDone = masteredSet.has(s.id);
-                const isCurrent = idx === currentSlideIndex;
+                const done = masteredSet.has(s.id);
+                const active = idx === currentSlideIndex;
                 return `
-                    <button onclick="scrollToSlide(${idx}); toggleDrawer(false);" class="w-full text-left p-3 rounded-2xl border transition flex items-center justify-between gap-2 cursor-pointer ${isCurrent ? 'bg-indigo-950/50 border-indigo-500/60' : 'bg-zinc-950/70 border-zinc-800 hover:bg-zinc-800/70'}">
+                    <button onclick="scrollToSlide(${idx}); toggleDrawer(false);" class="w-full text-left p-3 rounded-2xl border transition flex items-center justify-between gap-2 cursor-pointer ${active ? 'bg-indigo-950/60 border-indigo-500/70' : 'bg-zinc-950/80 border-zinc-800 hover:bg-zinc-800'}">
                         <div>
                             <div class="text-[10px] font-mono text-zinc-400">${s.moduleTag}</div>
                             <div class="text-xs sm:text-sm font-bold text-zinc-100">${idx + 1}. ${s.title}</div>
                         </div>
-                        <span class="text-sm shrink-0">${isDone ? '💚' : '⚪'}</span>
+                        <span class="text-sm shrink-0">${done ? '💚' : '⬜'}</span>
                     </button>
                 `;
             }).join('');
@@ -777,12 +816,13 @@
 
             SLIDES_DATA.forEach((slide, idx) => {
                 activeTabs[slide.id] = 'definisi';
+                selectedRows[slide.id] = 0;
                 const section = document.createElement('section');
-                section.className = `tiktok-slide bg-gradient-to-b ${slide.gradient} pt-14 pb-4 px-3.5 flex flex-col justify-between relative`;
+                section.className = `tiktok-slide bg-gradient-to-b ${slide.gradient} pt-13 sm:pt-14 pb-3 sm:pb-4 px-3.5 flex flex-col justify-between relative`;
                 section.dataset.index = idx;
 
                 // Table HTML
-                const thHtml = slide.headers.map(h => `<th class="px-2.5 py-2 font-semibold text-zinc-200 whitespace-nowrap">${h}</th>`).join('');
+                const thHtml = slide.headers.map(h => `<th class="px-2 py-1.5 font-semibold text-zinc-200 whitespace-nowrap">${h}</th>`).join('');
                 const trHtml = slide.rows.map((r, rIdx) => {
                     const cellsHtml = r.cells.map(c => {
                         let color = 'text-zinc-200';
@@ -791,64 +831,81 @@
                         } else if (c === 'X') {
                             color = 'text-rose-400 font-bold';
                         }
-                        return `<td class="px-2.5 py-1.5 ${color} whitespace-nowrap">${c}</td>`;
+                        return `<td class="px-2 py-1 ${color} whitespace-nowrap">${c}</td>`;
                     }).join('');
-                    return `<tr onclick="selectTableRow(${slide.id}, ${rIdx}, this)" class="row-item-${slide.id} border-t border-zinc-800/80 hover:bg-white/10 active:bg-white/15 transition cursor-pointer">${cellsHtml}</tr>`;
+                    const activeRowCls = rIdx === 0 ? 'bg-indigo-500/25' : '';
+                    return `<tr onclick="selectTableRow(${slide.id}, ${rIdx}, this)" class="row-item-${slide.id} ${activeRowCls} border-t border-zinc-800/80 hover:bg-white/10 active:bg-white/15 transition cursor-pointer">${cellsHtml}</tr>`;
                 }).join('');
 
                 section.innerHTML = `
                     <!-- TOP: Module Tag & Title -->
-                    <div class="space-y-1.5 pt-1">
+                    <div class="space-y-1 pt-0.5">
                         <div class="flex items-center justify-between">
                             <span class="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border ${slide.accentBadge}">
                                 ${slide.moduleTag}
                             </span>
                             <span class="font-mono text-xs text-zinc-400 font-semibold">${String(idx + 1).padStart(2, '0')} / ${SLIDES_DATA.length}</span>
                         </div>
-                        <h2 class="text-lg sm:text-xl font-extrabold tracking-tight text-white leading-tight">
+                        <h2 class="text-base sm:text-xl font-extrabold tracking-tight text-white leading-tight">
                             ${slide.title}
                         </h2>
                     </div>
 
-                    <!-- MIDDLE: Interactive Truth Table + Row Inspector -->
-                    <div class="my-auto py-1.5 space-y-2">
-                        <div class="table-scroll overflow-x-auto rounded-2xl border border-zinc-700/80 bg-zinc-900/90 shadow-xl">
-                            <table class="w-full text-center font-mono text-xs border-collapse">
+                    <!-- MIDDLE: Interactive Truth Table + Live Circuit Flow + Row Inspector -->
+                    <div class="my-auto py-1 space-y-1.5">
+                        <div class="table-scroll overflow-x-auto rounded-2xl border border-zinc-700/80 bg-zinc-900/90 shadow-lg">
+                            <table class="w-full text-center font-mono text-[11px] sm:text-xs border-collapse">
                                 <thead class="bg-zinc-800/90 border-b border-zinc-700">
                                     <tr>${thHtml}</tr>
                                 </thead>
                                 <tbody>${trHtml}</tbody>
                             </table>
                         </div>
+
+                        <!-- Live Interactive Circuit & Signal Flow Box -->
+                        <div class="rounded-2xl border border-zinc-700/80 bg-zinc-950/95 p-2 shadow-inner">
+                            <div class="flex items-center justify-between px-1 pb-1">
+                                <span id="circuit-label-${slide.id}" class="text-[10px] font-mono font-bold text-cyan-300">
+                                    🔌 Alur Rangkaian (Baris 1)
+                                </span>
+                                <button onclick="openCircuitModal(${slide.id})" class="px-2 py-0.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[10px] font-semibold text-zinc-200 transition cursor-pointer">
+                                    🔍 Perbesar
+                                </button>
+                            </div>
+                            <div id="circuit-svg-${slide.id}" onclick="openCircuitModal(${slide.id})" class="w-full h-24 sm:h-28 flex items-center justify-center cursor-pointer">
+                                ${getCircuitSVG(slide.id, 0)}
+                            </div>
+                        </div>
+
                         <!-- Row Tap Inspector Pill -->
-                        <div id="row-note-${slide.id}" class="px-3 py-2 rounded-xl bg-zinc-900/80 border border-zinc-800 text-[11px] sm:text-xs text-cyan-300 flex items-center gap-2">
-                            <span class="shrink-0">👆</span>
-                            <span>Tap salah satu baris tabel di atas untuk bedah logikanya!</span>
+                        <div id="row-note-${slide.id}" class="px-2.5 py-1.5 rounded-xl bg-zinc-900/90 border border-zinc-800 text-[11px] sm:text-xs text-zinc-100 flex items-center gap-2">
+                            <span class="shrink-0">💡</span>
+                            <span class="line-clamp-2">${slide.rows[0].note}</span>
                         </div>
                     </div>
 
                     <!-- BOTTOM: Interactive Knowledge Card + TikTok Side Actions -->
                     <div class="flex items-end gap-2.5">
                         <!-- Left/Center Knowledge Box -->
-                        <div class="flex-1 bg-zinc-900/95 backdrop-blur-md border border-zinc-800 rounded-3xl p-3.5 sm:p-4 shadow-2xl space-y-2.5">
+                        <div class="flex-1 bg-zinc-900/95 backdrop-blur-md border border-zinc-800 rounded-3xl p-3 sm:p-3.5 shadow-2xl space-y-2">
                             <!-- 4 Micro-Tabs -->
                             <div class="grid grid-cols-4 gap-1 bg-zinc-950 p-1 rounded-2xl border border-zinc-800/80">
-                                <button onclick="switchTab(${slide.id}, 'definisi')" id="tab-${slide.id}-definisi" class="py-1.5 px-1 rounded-xl text-[11px] font-bold bg-zinc-800 text-white transition cursor-pointer">
+                                <button onclick="switchTab(${slide.id}, 'definisi')" id="tab-${slide.id}-definisi" class="py-1 px-1 rounded-xl text-[11px] font-bold bg-zinc-800 text-white transition cursor-pointer">
                                     🏷️ Arti
                                 </button>
-                                <button onclick="switchTab(${slide.id}, 'caraKerja')" id="tab-${slide.id}-caraKerja" class="py-1.5 px-1 rounded-xl text-[11px] font-semibold text-zinc-400 hover:text-zinc-200 transition cursor-pointer">
+                                <button onclick="switchTab(${slide.id}, 'caraKerja')" id="tab-${slide.id}-caraKerja" class="py-1 px-1 rounded-xl text-[11px] font-semibold text-zinc-400 hover:text-zinc-200 transition cursor-pointer">
                                     ⚙️ Kerja
                                 </button>
-                                <button onclick="switchTab(${slide.id}, 'ciriKhas')" id="tab-${slide.id}-ciriKhas" class="py-1.5 px-1 rounded-xl text-[11px] font-semibold text-zinc-400 hover:text-zinc-200 transition cursor-pointer">
+                                <button onclick="switchTab(${slide.id}, 'ciriKhas')" id="tab-${slide.id}-ciriKhas" class="py-1 px-1 rounded-xl text-[11px] font-semibold text-zinc-400 hover:text-zinc-200 transition cursor-pointer">
                                     🔍 Ciri
                                 </button>
-                                <button onclick="switchTab(${slide.id}, 'jebakan')" id="tab-${slide.id}-jebakan" class="py-1.5 px-1 rounded-xl text-[11px] font-semibold text-rose-400/80 hover:text-rose-300 transition cursor-pointer">
+                                <button onclick="switchTab(${slide.id}, 'jebakan')" id="tab-${slide.id}-jebakan" class="py-1 px-1 rounded-xl text-[11px] font-semibold text-rose-400/80 hover:text-rose-300 transition cursor-pointer">
                                     🚨 Jebakan
                                 </button>
                             </div>
 
                             <!-- Dynamic Tab Content -->
-                            <div class="min-h-[96px] sm:min-h-[108px] flex items-center">
+                            <div class="min-h-[78px] sm:min-h-[90px] flex items-center">
                                 <p id="tab-content-${slide.id}" class="text-xs sm:text-sm text-zinc-200 leading-relaxed">
                                     ${slide.definisi}
                                 </p>
@@ -856,7 +913,7 @@
 
                             <!-- Swipe Hint Footer -->
                             <div class="flex items-center justify-between pt-1 border-t border-zinc-800/70 text-[10px] text-zinc-500">
-                                <span>Geser atas untuk tabel berikutnya ↑</span>
+                                <span>Tap baris tabel untuk ubah alur sinyal ↑</span>
                                 <button onclick="openQuizModal(${slide.id})" class="text-amber-400 font-bold hover:underline cursor-pointer">
                                     Tes Kilat →
                                 </button>
@@ -864,35 +921,35 @@
                         </div>
 
                         <!-- Right TikTok Vertical Action Column -->
-                        <div class="flex flex-col items-center gap-3 pb-1 shrink-0">
-                            <!-- Mastered / Like Heart -->
-                            <button onclick="toggleMastered(${slide.id}, event)" class="flex flex-col items-center gap-1 group cursor-pointer">
-                                <div id="heart-btn-${slide.id}" class="w-11 h-11 rounded-full bg-zinc-900/90 border border-zinc-700 flex items-center justify-center text-lg shadow-lg group-active:scale-90 transition">
+                        <div class="flex flex-col items-center gap-2.5 pb-1 shrink-0">
+                            <button onclick="toggleMastered(${slide.id}, event)" class="flex flex-col items-center gap-0.5 group cursor-pointer">
+                                <span id="heart-btn-${slide.id}" class="w-10 h-10 rounded-full bg-zinc-900/90 border border-zinc-700 flex items-center justify-center text-lg shadow-lg group-active:scale-90 transition">
                                     🤍
-                                </div>
-                                <span class="text-[10px] font-semibold text-zinc-300">Paham</span>
+                                </span>
+                                <span class="text-[10px] font-bold text-zinc-300">Paham</span>
                             </button>
 
-                            <!-- Mini Quiz Bolt -->
-                            <button onclick="openQuizModal(${slide.id})" class="flex flex-col items-center gap-1 group cursor-pointer">
-                                <div class="w-11 h-11 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 flex items-center justify-center text-lg shadow-lg group-active:scale-90 transition">
+                            <button onclick="openQuizModal(${slide.id})" class="flex flex-col items-center gap-0.5 group cursor-pointer">
+                                <span class="w-10 h-10 rounded-full bg-zinc-900/90 border border-zinc-700 flex items-center justify-center text-base shadow-lg group-active:scale-90 transition">
                                     ⚡
-                                </div>
-                                <span class="text-[10px] font-semibold text-amber-300">Kuis</span>
+                                </span>
+                                <span class="text-[10px] font-bold text-amber-300">Kuis</span>
                             </button>
 
-                            <!-- Copy Essay Note -->
-                            <button onclick="copyCardEssay(${slide.id}, event)" class="flex flex-col items-center gap-1 group cursor-pointer">
-                                <div class="w-11 h-11 rounded-full bg-zinc-900/90 border border-zinc-700 flex items-center justify-center text-base shadow-lg group-active:scale-90 transition">
+                            <button onclick="copyCardEssay(${slide.id}, event)" class="flex flex-col items-center gap-0.5 group cursor-pointer">
+                                <span class="w-10 h-10 rounded-full bg-zinc-900/90 border border-zinc-700 flex items-center justify-center text-base shadow-lg group-active:scale-90 transition">
                                     📋
-                                </div>
-                                <span class="text-[10px] font-semibold text-zinc-300">Salin</span>
+                                </span>
+                                <span class="text-[10px] font-bold text-zinc-300">Salin</span>
                             </button>
 
-                            <!-- Quick Next Scroll Button (Helpful on Desktop) -->
-                            <button onclick="scrollToSlide(${idx < SLIDES_DATA.length - 1 ? idx + 1 : 0})" aria-label="Next Slide" class="w-11 h-9 rounded-full bg-zinc-800/80 border border-zinc-700/80 flex items-center justify-center text-xs text-zinc-300 hover:bg-zinc-700 active:scale-90 transition cursor-pointer">
-                                ${idx < SLIDES_DATA.length - 1 ? '▼' : '↻'}
-                            </button>
+                            ${idx < SLIDES_DATA.length - 1 ? `
+                            <button onclick="scrollToSlide(${idx + 1})" aria-label="Slide Berikutnya" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-xs text-white active:scale-90 transition cursor-pointer">
+                                ↓
+                            </button>` : `
+                            <button onclick="openExamSetup()" aria-label="Mulai Ujian" class="w-9 h-9 rounded-full bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 flex items-center justify-center text-xs text-amber-300 active:scale-90 transition cursor-pointer">
+                                📝
+                            </button>`}
                         </div>
                     </div>
                 `;
@@ -901,16 +958,486 @@
             });
         }
 
-        // Interactive Table Row Click Handler
+        // Interactive Table Row Click Handler (Updates Note + Live Circuit Data Flow)
         function selectTableRow(slideId, rowIdx, trElement) {
             playSfx('tap');
+            selectedRows[slideId] = rowIdx;
             const slide = SLIDES_DATA.find(s => s.id === slideId);
             const allRows = document.querySelectorAll(`.row-item-${slideId}`);
             allRows.forEach(r => r.classList.remove('bg-indigo-500/25'));
-            trElement.classList.add('bg-indigo-500/25');
+            if (trElement) trElement.classList.add('bg-indigo-500/25');
+
+            const labelEl = document.getElementById(`circuit-label-${slideId}`);
+            if (labelEl) {
+                labelEl.textContent = `🔌 Alur Rangkaian (Baris ${rowIdx + 1})`;
+            }
+
+            const svgContainer = document.getElementById(`circuit-svg-${slideId}`);
+            if (svgContainer) {
+                svgContainer.innerHTML = getCircuitSVG(slideId, rowIdx);
+            }
 
             const noteBox = document.getElementById(`row-note-${slideId}`);
-            noteBox.innerHTML = `<span class="shrink-0">💡</span><span class="text-zinc-100 font-medium">${slide.rows[rowIdx].note}</span>`;
+            noteBox.innerHTML = `<span class="shrink-0">💡</span><span class="text-zinc-100 font-medium line-clamp-2">${slide.rows[rowIdx].note}</span>`;
+        }
+
+        // Open Fullscreen Circuit Zoom Modal with Row Stepper
+        function openCircuitModal(slideId) {
+            playSfx('tap');
+            const slide = SLIDES_DATA.find(s => s.id === slideId);
+            const currentRow = selectedRows[slideId] || 0;
+
+            document.getElementById('cmodal-badge').textContent = slide.moduleTag;
+            document.getElementById('cmodal-title').textContent = slide.title;
+
+            renderCircuitModalRow(slideId, currentRow);
+
+            const modal = document.getElementById('circuit-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function renderCircuitModalRow(slideId, rowIdx) {
+            const slide = SLIDES_DATA.find(s => s.id === slideId);
+            // Also sync main slide table selection
+            const rowEls = document.querySelectorAll(`.row-item-${slideId}`);
+            selectTableRow(slideId, rowIdx, rowEls[rowIdx]);
+
+            const pillsEl = document.getElementById('cmodal-row-pills');
+            pillsEl.innerHTML = slide.rows.map((r, idx) => {
+                const isActive = idx === rowIdx;
+                const summary = r.cells.slice(0, 3).join(' | ');
+                return `<button onclick="renderCircuitModalRow(${slideId}, ${idx})" class="px-2.5 py-1 rounded-xl font-mono text-[11px] font-bold border transition cursor-pointer ${isActive ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200' : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:text-white'}">B${idx+1}: ${summary}</button>`;
+            }).join('');
+
+            document.getElementById('cmodal-svg-wrap').innerHTML = `
+                <div class="w-full h-44 sm:h-52 flex items-center justify-center">
+                    ${getCircuitSVG(slideId, rowIdx)}
+                </div>
+            `;
+            document.getElementById('cmodal-step-text').textContent = slide.rows[rowIdx].note;
+        }
+
+        function closeCircuitModal() {
+            const modal = document.getElementById('circuit-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        /**
+         * Dynamic SVG Schematic & Data Flow Renderer for All 12 Module Tables
+         * Color code: Emerald (#10b981) = 1/Active, Sky (#38bdf8) = Clock/Data Flow, Rose (#f43f5e) = Forbidden/Invert, Zinc (#52525b) = 0/Idle
+         */
+        function getCircuitSVG(slideId, rowIdx) {
+            const HI = "#10b981";
+            const LO = "#52525b";
+            const CLK = "#38bdf8";
+            const ERR = "#f43f5e";
+            const AMB = "#f59e0b";
+
+            switch (slideId) {
+                case 0: { // Modul 1: NAND Feedback
+                    const states = [
+                        { a: 0, b: 0, bout: 1, mode: "A=0 mengunci output NAND ke 1" },
+                        { a: 0, b: 1, bout: 1, mode: "A=0 tetap mengunci B+ = 1" },
+                        { a: 1, b: 0, bout: 1, mode: "A=1 (Inverter): 0 dibalik jadi 1" },
+                        { a: 1, b: 1, bout: 0, mode: "A=1 (Inverter): 1 dibalik jadi 0" }
+                    ][rowIdx];
+                    const cA = states.a ? HI : LO;
+                    const cB = states.b ? HI : LO;
+                    const cOut = states.bout ? HI : ERR;
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- Input A -->
+                        <line x1="35" y1="42" x2="125" y2="42" stroke="${cA}" stroke-width="2.5" class="${states.a ? 'wire-flow' : ''}"/>
+                        <text x="16" y="46" fill="${cA}" font-size="11" font-weight="bold">A=${states.a}</text>
+                        <!-- Feedback Loop B -> Bottom Input -->
+                        <path d="M 245 55 L 270 55 L 270 95 L 90 95 L 90 68 L 125 68" fill="none" stroke="${cB}" stroke-width="2.2" class="wire-flow"/>
+                        <text x="145" y="106" fill="${CLK}" font-size="9.5">Umpan Balik B(t)=${states.b}</text>
+                        <!-- NAND Gate Body -->
+                        <path d="M 125 30 L 165 30 A 25 25 0 0 1 165 80 L 125 80 Z" fill="#18181b" stroke="#a1a1aa" stroke-width="2"/>
+                        <circle cx="196" cy="55" r="5" fill="#18181b" stroke="${cOut}" stroke-width="2"/>
+                        <text x="137" y="59" fill="#e4e4e7" font-size="10" font-weight="bold">NAND</text>
+                        <!-- Output B+ -->
+                        <line x1="201" y1="55" x2="300" y2="55" stroke="${cOut}" stroke-width="3" class="wire-flow"/>
+                        <circle cx="270" cy="55" r="3.5" fill="${cOut}"/>
+                        <text x="305" y="59" fill="${cOut}" font-size="11" font-weight="bold">B+=${states.bout}</text>
+                    </svg>`;
+                }
+
+                case 1: { // Modul 2: SR Flip-Flop Cross-Coupled NOR
+                    const st = [
+                        { s: 0, r: 0, q: "Zn", qb: "Zn", cQ: CLK, cQb: CLK, bad: false },
+                        { s: 0, r: 1, q: "0", qb: "1", cQ: LO, cQb: HI, bad: false },
+                        { s: 1, r: 0, q: "1", qb: "0", cQ: HI, cQb: LO, bad: false },
+                        { s: 1, r: 1, q: "0!", qb: "0!", cQ: ERR, cQb: ERR, bad: true }
+                    ][rowIdx];
+                    const cR = st.r ? HI : LO;
+                    const cS = st.s ? HI : LO;
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- Top NOR (R) -->
+                        <line x1="35" y1="24" x2="115" y2="24" stroke="${cR}" stroke-width="2.5" class="${st.r ? 'wire-flow' : ''}"/>
+                        <text x="12" y="28" fill="${cR}" font-size="10.5" font-weight="bold">R=${st.r}</text>
+                        <rect x="115" y="14" width="62" height="28" rx="8" fill="#18181b" stroke="${st.bad ? ERR : '#a1a1aa'}" stroke-width="1.8"/>
+                        <text x="131" y="32" fill="#e4e4e7" font-size="10" font-weight="bold">NOR 1</text>
+                        <line x1="177" y1="28" x2="295" y2="28" stroke="${st.cQ}" stroke-width="2.5" class="wire-flow"/>
+                        <text x="300" y="32" fill="${st.cQ}" font-size="11" font-weight="bold">Q=${st.q}</text>
+
+                        <!-- Bottom NOR (S) -->
+                        <line x1="35" y1="86" x2="115" y2="86" stroke="${cS}" stroke-width="2.5" class="${st.s ? 'wire-flow' : ''}"/>
+                        <text x="12" y="90" fill="${cS}" font-size="10.5" font-weight="bold">S=${st.s}</text>
+                        <rect x="115" y="68" width="62" height="28" rx="8" fill="#18181b" stroke="${st.bad ? ERR : '#a1a1aa'}" stroke-width="1.8"/>
+                        <text x="131" y="86" fill="#e4e4e7" font-size="10" font-weight="bold">NOR 2</text>
+                        <line x1="177" y1="82" x2="295" y2="82" stroke="${st.cQb}" stroke-width="2.5" class="wire-flow"/>
+                        <text x="300" y="86" fill="${st.cQb}" font-size="11" font-weight="bold">Q'=${st.qb}</text>
+
+                        <!-- Cross-Coupled Feedback -->
+                        <path d="M 245 28 L 245 48 L 95 62 L 95 74 L 115 74" fill="none" stroke="${st.cQ}" stroke-width="1.6" stroke-dasharray="3 3"/>
+                        <path d="M 230 82 L 230 62 L 95 48 L 95 36 L 115 36" fill="none" stroke="${st.cQb}" stroke-width="1.6" stroke-dasharray="3 3"/>
+                    </svg>`;
+                }
+
+                case 2: { // Modul 3: JK-FF Negative-Edge Trigger
+                    const st = [
+                        { t: 1, j: "X", k: "X", out: "Hold", cClk: LO, cJ: LO, cK: LO, cOut: AMB },
+                        { t: 0, j: "0", k: "0", out: "Hold", cClk: CLK, cJ: LO, cK: LO, cOut: AMB },
+                        { t: 0, j: "0", k: "1", out: "0 (Reset)", cClk: CLK, cJ: LO, cK: HI, cOut: LO },
+                        { t: 0, j: "1", k: "0", out: "1 (Set)", cClk: CLK, cJ: HI, cK: LO, cOut: HI },
+                        { t: 0, j: "1", k: "1", out: "Toggle!", cClk: CLK, cJ: HI, cK: HI, cOut: CLK }
+                    ][rowIdx];
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- J, CLK, K Inputs -->
+                        <line x1="45" y1="28" x2="125" y2="28" stroke="${st.cJ}" stroke-width="2.5" class="${st.j==='1' ? 'wire-flow' : ''}"/>
+                        <text x="12" y="32" fill="${st.cJ}" font-size="10.5" font-weight="bold">J=${st.j}</text>
+
+                        <line x1="45" y1="55" x2="118" y2="55" stroke="${st.cClk}" stroke-width="2.5" class="${st.t===0 ? 'wire-flow' : ''}"/>
+                        <circle cx="122" cy="55" r="3.5" fill="#18181b" stroke="${st.cClk}" stroke-width="2"/>
+                        <text x="8" y="59" fill="${st.cClk}" font-size="10" font-weight="bold">CLK=${st.t}</text>
+
+                        <line x1="45" y1="82" x2="125" y2="82" stroke="${st.cK}" stroke-width="2.5" class="${st.k==='1' ? 'wire-flow' : ''}"/>
+                        <text x="12" y="86" fill="${st.cK}" font-size="10.5" font-weight="bold">K=${st.k}</text>
+
+                        <!-- JK-FF Block -->
+                        <rect x="126" y="16" width="94" height="78" rx="10" fill="#18181b" stroke="#a1a1aa" stroke-width="2"/>
+                        <text x="148" y="52" fill="#ffffff" font-size="12" font-weight="bold">JK-FF</text>
+                        <text x="143" y="67" fill="#a1a1aa" font-size="8.5">Neg-Edge</text>
+
+                        <!-- Internal Toggle Feedback Loop (highlighted on Toggle) -->
+                        <path d="M 220 76 L 245 76 L 245 102 L 95 102 L 95 22 L 126 22" fill="none" stroke="${rowIdx===4 ? CLK : '#3f3f46'}" stroke-width="1.8" class="${rowIdx===4 ? 'wire-flow' : ''}"/>
+
+                        <!-- Outputs Q & Q' -->
+                        <line x1="220" y1="36" x2="275" y2="36" stroke="${st.cOut}" stroke-width="2.8" class="wire-flow"/>
+                        <text x="280" y="40" fill="${st.cOut}" font-size="10.5" font-weight="bold">Qn:${st.out}</text>
+                        <line x1="220" y1="76" x2="275" y2="76" stroke="#71717a" stroke-width="2"/>
+                        <text x="280" y="80" fill="#a1a1aa" font-size="10">Qn'</text>
+                    </svg>`;
+                }
+
+                case 3: { // Modul 3: D-FF & T-FF from JK-FF
+                    const st = [
+                        { t: 0, d: 0, q: 0, dOut: 0, tOut: 1 },
+                        { t: 0, d: 0, q: 1, dOut: 0, tOut: 0 },
+                        { t: 0, d: 1, q: 0, dOut: 1, tOut: 1 },
+                        { t: 0, d: 1, q: 1, dOut: 1, tOut: 0 },
+                        { t: 1, d: "X", q: "Q", dOut: "Hold", tOut: "Hold" }
+                    ][rowIdx];
+                    const cD = st.d === 1 ? HI : (st.d === 0 ? LO : AMB);
+                    const cClk = st.t === 0 ? CLK : LO;
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- Left Half: D-FF -->
+                        <rect x="8" y="8" width="166" height="94" rx="10" fill="#09090b" stroke="#27272a" stroke-width="1.5"/>
+                        <text x="16" y="21" fill="#38bdf8" font-size="9" font-weight="bold">D-FF (J=D, K=D')</text>
+                        <line x1="16" y1="44" x2="68" y2="44" stroke="${cD}" stroke-width="2.2" class="${st.t===0?'wire-flow':''}"/>
+                        <text x="16" y="39" fill="${cD}" font-size="9.5" font-weight="bold">D=${st.d}</text>
+                        <!-- Inverter to K -->
+                        <path d="M 38 44 L 38 74 L 46 74" fill="none" stroke="${cD}" stroke-width="1.8"/>
+                        <polygon points="46,68 58,74 46,80" fill="#18181b" stroke="#a1a1aa" stroke-width="1.5"/>
+                        <circle cx="61" cy="74" r="2.5" fill="#18181b" stroke="#a1a1aa" stroke-width="1.5"/>
+                        <rect x="68" y="32" width="48" height="54" rx="6" fill="#18181b" stroke="#71717a" stroke-width="1.5"/>
+                        <text x="78" y="62" fill="#fff" font-size="10" font-weight="bold">D-FF</text>
+                        <line x1="116" y1="58" x2="138" y2="58" stroke="${st.dOut===1?HI:(st.dOut==='Hold'?AMB:LO)}" stroke-width="2.5" class="wire-flow"/>
+                        <text x="141" y="62" fill="${st.dOut===1?HI:(st.dOut==='Hold'?AMB:'#e4e4e7')}" font-size="10" font-weight="bold">${st.dOut}</text>
+
+                        <!-- Right Half: T-FF -->
+                        <rect x="184" y="8" width="168" height="94" rx="10" fill="#09090b" stroke="#27272a" stroke-width="1.5"/>
+                        <text x="192" y="21" fill="#a855f7" font-size="9" font-weight="bold">T-FF (J=K=1)</text>
+                        <path d="M 212 44 L 242 44 M 222 44 L 222 74 L 242 74" fill="none" stroke="${HI}" stroke-width="2"/>
+                        <text x="192" y="62" fill="${HI}" font-size="9.5" font-weight="bold">T=1</text>
+                        <line x1="215" y1="90" x2="242" y2="90" stroke="${cClk}" stroke-width="2" class="${st.t===0?'wire-flow':''}"/>
+                        <text x="192" y="93" fill="${cClk}" font-size="8.5">CLK=${st.t}</text>
+                        <rect x="242" y="32" width="48" height="54" rx="6" fill="#18181b" stroke="#71717a" stroke-width="1.5"/>
+                        <text x="252" y="62" fill="#fff" font-size="10" font-weight="bold">T-FF</text>
+                        <line x1="290" y1="58" x2="310" y2="58" stroke="${st.tOut===1?HI:(st.tOut==='Hold'?AMB:CLK)}" stroke-width="2.5" class="wire-flow"/>
+                        <text x="313" y="62" fill="${st.tOut===1?HI:(st.tOut==='Hold'?AMB:CLK)}" font-size="10" font-weight="bold">${st.tOut}</text>
+                    </svg>`;
+                }
+
+                case 4: { // Modul 3: IC 74LS76 JK-FF Async PS & PC
+                    const st = [
+                        { ps: 0, pc: 0, qn: "ERR!", cPs: ERR, cPc: ERR, cJk: LO, cOut: ERR },
+                        { ps: 0, pc: 1, qn: "1 (Set)", cPs: HI, cPc: LO, cJk: LO, cOut: HI },
+                        { ps: 1, pc: 0, qn: "0 (Clr)", cPs: LO, cPc: AMB, cJk: LO, cOut: AMB },
+                        { ps: 1, pc: 1, qn: "Hold", cPs: LO, cPc: LO, cJk: CLK, cOut: CLK },
+                        { ps: 1, pc: 1, qn: "Toggle", cPs: LO, cPc: LO, cJk: HI, cOut: HI }
+                    ][rowIdx];
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- Top Async PS (Active Low) -->
+                        <line x1="175" y1="6" x2="175" y2="22" stroke="${st.cPs}" stroke-width="2.5" class="${st.ps===0?'wire-flow':''}"/>
+                        <circle cx="175" cy="25" r="3.5" fill="#18181b" stroke="${st.cPs}" stroke-width="2"/>
+                        <text x="186" y="16" fill="${st.cPs}" font-size="9.5" font-weight="bold">PS=${st.ps} ${st.ps===0?'(AKTIF!)':'(Mati)'}</text>
+
+                        <!-- Bottom Async PC (Active Low) -->
+                        <line x1="175" y1="104" x2="175" y2="88" stroke="${st.cPc}" stroke-width="2.5" class="${st.pc===0?'wire-flow':''}"/>
+                        <circle cx="175" cy="85" r="3.5" fill="#18181b" stroke="${st.cPc}" stroke-width="2"/>
+                        <text x="186" y="102" fill="${st.cPc}" font-size="9.5" font-weight="bold">PC=${st.pc} ${st.pc===0?'(AKTIF!)':'(Mati)'}</text>
+
+                        <!-- J & K Sync Inputs -->
+                        <line x1="55" y1="42" x2="128" y2="42" stroke="${st.cJk}" stroke-width="2" class="${st.ps===1&&st.pc===1?'wire-flow':''}"/>
+                        <text x="18" y="46" fill="${st.cJk}" font-size="10">J=${st.ps===1&&st.pc===1?(rowIdx===4?'1':'0'):'X'}</text>
+                        <line x1="55" y1="68" x2="128" y2="68" stroke="${st.cJk}" stroke-width="2" class="${st.ps===1&&st.pc===1?'wire-flow':''}"/>
+                        <text x="18" y="72" fill="${st.cJk}" font-size="10">K=${st.ps===1&&st.pc===1?(rowIdx===4?'1':'0'):'X'}</text>
+
+                        <!-- IC 74LS76 Body -->
+                        <rect x="128" y="29" width="94" height="52" rx="8" fill="#18181b" stroke="#a1a1aa" stroke-width="2"/>
+                        <text x="145" y="59" fill="#ffffff" font-size="11" font-weight="bold">74LS76</text>
+
+                        <!-- Output -->
+                        <line x1="222" y1="55" x2="275" y2="55" stroke="${st.cOut}" stroke-width="3" class="wire-flow"/>
+                        <text x="280" y="59" fill="${st.cOut}" font-size="10.5" font-weight="bold">Qn=${st.qn}</text>
+                    </svg>`;
+                }
+
+                case 5: { // Modul 2 & 3: Excitation Table Synthesis Flow
+                    const st = [
+                        { q: 0, qn: 0, sr: "0, X", jk: "0, X", d: "0", t: "0" },
+                        { q: 0, qn: 1, sr: "1, 0", jk: "1, X", d: "1", t: "1" },
+                        { q: 1, qn: 0, sr: "0, 1", jk: "X, 1", d: "0", t: "1" },
+                        { q: 1, qn: 1, sr: "X, 0", jk: "X, 0", d: "1", t: "0" }
+                    ][rowIdx];
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- Transition Box -->
+                        <rect x="10" y="25" width="92" height="60" rx="10" fill="#18181b" stroke="${CLK}" stroke-width="2"/>
+                        <text x="22" y="46" fill="#a1a1aa" font-size="9">Transisi State</text>
+                        <text x="22" y="67" fill="${CLK}" font-size="13" font-weight="bold">Q:${st.q} → ${st.qn}</text>
+
+                        <!-- Flow Arrow -->
+                        <line x1="102" y1="55" x2="148" y2="55" stroke="${CLK}" stroke-width="2.5" class="wire-flow"/>
+                        <polygon points="146,50 155,55 146,60" fill="${CLK}"/>
+
+                        <!-- Excitation Outputs -->
+                        <rect x="156" y="12" width="194" height="86" rx="10" fill="#18181b" stroke="#3f3f46" stroke-width="1.8"/>
+                        <text x="168" y="32" fill="${HI}" font-size="10.5" font-weight="bold">SR-FF : S,R = (${st.sr})</text>
+                        <text x="168" y="51" fill="${AMB}" font-size="10.5" font-weight="bold">JK-FF : J,K = (${st.jk})</text>
+                        <text x="168" y="70" fill="${CLK}" font-size="10.5" font-weight="bold">D-FF  : D   = ${st.d}</text>
+                        <text x="168" y="89" fill="#c084fc" font-size="10.5" font-weight="bold">T-FF  : T   = ${st.t}</text>
+                    </svg>`;
+                }
+
+                case 6: { // Modul 5 & 6: Up & Down Counter 3-Bit
+                    const st = [
+                        { up: ["0","0","0"], dn: ["1","1","1"], decU: 0, decD: 7 },
+                        { up: ["0","0","1"], dn: ["1","1","0"], decU: 1, decD: 6 },
+                        { up: ["0","1","0"], dn: ["1","0","1"], decU: 2, decD: 5 },
+                        { up: ["1","1","0"], dn: ["0","0","1"], decU: 6, decD: 1 },
+                        { up: ["1","1","1"], dn: ["0","0","0"], decU: 7, decD: 0 }
+                    ][rowIdx];
+                    const bits = [
+                        { name: "FF-A (MSB)", x: 65, u: st.up[0], d: st.dn[0] },
+                        { name: "FF-B", x: 165, u: st.up[1], d: st.dn[1] },
+                        { name: "FF-C (LSB)", x: 265, u: st.up[2], d: st.dn[2] }
+                    ];
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- Common Clock Bus -->
+                        <line x1="20" y1="98" x2="310" y2="98" stroke="${CLK}" stroke-width="2" class="wire-flow"/>
+                        <text x="8" y="92" fill="${CLK}" font-size="9" font-weight="bold">CLK</text>
+                        ${bits.map(b => `
+                            <!-- Up Output Q -->
+                            <line x1="${b.x+25}" y1="32" x2="${b.x+25}" y2="14" stroke="${b.u==='1'?HI:LO}" stroke-width="2.5" class="${b.u==='1'?'wire-flow':''}"/>
+                            <text x="${b.x+8}" y="11" fill="${b.u==='1'?HI:'#a1a1aa'}" font-size="9.5" font-weight="bold">Q=${b.u}</text>
+                            <!-- FF Box -->
+                            <rect x="${b.x}" y="32" width="58" height="44" rx="8" fill="#18181b" stroke="#71717a" stroke-width="1.8"/>
+                            <text x="${b.x+6}" y="51" fill="#fff" font-size="8.5" font-weight="bold">${b.name}</text>
+                            <text x="${b.x+10}" y="66" fill="${b.d==='1'?AMB:'#71717a'}" font-size="9" font-weight="bold">Q'=${b.d}</text>
+                            <!-- Clock Tap -->
+                            <line x1="${b.x+25}" y1="98" x2="${b.x+25}" y2="76" stroke="${CLK}" stroke-width="2"/>
+                        `).join('')}
+                        <text x="275" y="106" fill="${HI}" font-size="8.5" font-weight="bold">Up:${st.decU} | Dn:${st.decD}</text>
+                    </svg>`;
+                }
+
+                case 7: { // Modul 9: Memory Layout 1K x 16
+                    const st = [
+                        { addr: "0000000000", dec: "0", data: "1011010101011101", y: 26 },
+                        { addr: "0000000001", dec: "1", data: "1010101110001001", y: 44 },
+                        { addr: "0100000000", dec: "256", data: "1100110010101010", y: 62 },
+                        { addr: "1111111111", dec: "1023", data: "1101111000100101", y: 80 }
+                    ][rowIdx];
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- Address Bus -->
+                        <rect x="8" y="25" width="96" height="58" rx="8" fill="#18181b" stroke="${CLK}" stroke-width="1.8"/>
+                        <text x="16" y="42" fill="#a1a1aa" font-size="8.5">Address Bus 10b</text>
+                        <text x="14" y="58" fill="${CLK}" font-size="9.5" font-weight="bold">${st.addr}</text>
+                        <text x="16" y="73" fill="#e4e4e7" font-size="9">Row Dec: #${st.dec}</text>
+
+                        <!-- Pointer Line into Array -->
+                        <line x1="104" y1="54" x2="145" y2="${st.y}" stroke="${CLK}" stroke-width="2.5" class="wire-flow"/>
+
+                        <!-- 1K x 16 Memory Matrix -->
+                        <rect x="146" y="12" width="204" height="86" rx="8" fill="#18181b" stroke="#3f3f46" stroke-width="1.8"/>
+                        <rect x="152" y="${st.y - 9}" width="192" height="18" rx="4" fill="#10b981" fill-opacity="0.22" stroke="${HI}" stroke-width="1.2"/>
+                        <text x="158" y="${st.y + 3}" fill="${HI}" font-size="9.5" font-weight="bold">${st.data} (16b)</text>
+                        <text x="158" y="93" fill="#71717a" font-size="8.5">Kapasitas: 2^10 x 16 = 16.384 bit</text>
+                    </svg>`;
+                }
+
+                case 8: { // Modul 9: Memory Mapping 20K x 8
+                    const activeChip = rowIdx; // 0 = PROM, 1 = EPROM, 2 = RAM
+                    const a14 = rowIdx === 2 ? 1 : 0;
+                    const a13 = rowIdx === 1 ? 1 : 0;
+                    const chips = [
+                        { name: "PROM 8K", hex: "0000-1FFF", y: 12 },
+                        { name: "EPROM 8K", hex: "2000-3FFF", y: 43 },
+                        { name: "RAM 4K", hex: "4000-4FFF", y: 74 }
+                    ];
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- A14 & A13 Inputs -->
+                        <line x1="38" y1="38" x2="82" y2="38" stroke="${a14?HI:LO}" stroke-width="2.2" class="${a14?'wire-flow':''}"/>
+                        <text x="6" y="42" fill="${a14?HI:'#a1a1aa'}" font-size="9.5" font-weight="bold">A14=${a14}</text>
+                        <line x1="38" y1="68" x2="82" y2="68" stroke="${a13?HI:LO}" stroke-width="2.2" class="${a13?'wire-flow':''}"/>
+                        <text x="6" y="72" fill="${a13?HI:'#a1a1aa'}" font-size="9.5" font-weight="bold">A13=${a13}</text>
+
+                        <!-- 2x4 Decoder -->
+                        <rect x="82" y="22" width="66" height="64" rx="8" fill="#18181b" stroke="${CLK}" stroke-width="1.8"/>
+                        <text x="92" y="51" fill="#fff" font-size="9.5" font-weight="bold">Decoder</text>
+                        <text x="102" y="64" fill="${CLK}" font-size="9">2 x 4</text>
+
+                        <!-- Chip Select Lines & 3 Memory Chips -->
+                        ${chips.map((ch, idx) => {
+                            const isSel = idx === activeChip;
+                            const col = isSel ? HI : LO;
+                            return `
+                                <line x1="148" y1="${34 + idx*20}" x2="205" y2="${ch.y + 12}" stroke="${col}" stroke-width="${isSel?2.8:1.5}" class="${isSel?'wire-flow':''}"/>
+                                <rect x="206" y="${ch.y}" width="144" height="24" rx="6" fill="${isSel?'#064e3b':'#18181b'}" stroke="${col}" stroke-width="1.8"/>
+                                <text x="214" y="${ch.y+15}" fill="${isSel?'#6ee7b7':'#71717a'}" font-size="9" font-weight="bold">${ch.name} (${ch.hex})</text>
+                            `;
+                        }).join('')}
+                    </svg>`;
+                }
+
+                case 9: { // Modul 9: IC RAM 7489 Write / Read / Hold
+                    const st = [
+                        { me: 0, we: 0, mode: "WRITE", cMe: HI, cWe: HI, dir: "in", cOut: LO, outTxt: "1111 (Hi-Z)" },
+                        { me: 0, we: 1, mode: "READ (INV)", cMe: HI, cWe: CLK, dir: "out", cOut: ERR, outTxt: "Komplemen!" },
+                        { me: 1, we: "X", mode: "HOLD", cMe: ERR, cWe: LO, dir: "none", cOut: LO, outTxt: "1111 (Hold)" }
+                    ][rowIdx];
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- Control Pins ME & WE -->
+                        <text x="10" y="20" fill="${st.cMe}" font-size="9.5" font-weight="bold">ME=${st.me} | WE=${st.we} → ${st.mode}</text>
+
+                        <!-- Data In D3..D0 -->
+                        <line x1="15" y1="62" x2="92" y2="62" stroke="${st.dir==='in'?HI:LO}" stroke-width="2.5" class="${st.dir==='in'?'wire-flow':''}"/>
+                        <text x="12" y="53" fill="${st.dir==='in'?HI:'#a1a1aa'}" font-size="9.5" font-weight="bold">Data In</text>
+
+                        <!-- RAM 7489 Cell -->
+                        <rect x="94" y="34" width="96" height="56" rx="8" fill="#18181b" stroke="#a1a1aa" stroke-width="1.8"/>
+                        <text x="112" y="59" fill="#fff" font-size="10.5" font-weight="bold">RAM 7489</text>
+                        <text x="114" y="74" fill="#a1a1aa" font-size="8.5">16 x 4 Bit</text>
+
+                        <!-- Internal Output Inverter -->
+                        <line x1="190" y1="62" x2="215" y2="62" stroke="${st.dir==='out'?CLK:LO}" stroke-width="2.5" class="${st.dir==='out'?'wire-flow':''}"/>
+                        <polygon points="215,52 234,62 215,72" fill="#18181b" stroke="${st.dir==='out'?ERR:'#71717a'}" stroke-width="1.8"/>
+                        <circle cx="238" cy="62" r="3.5" fill="#18181b" stroke="${st.dir==='out'?ERR:'#71717a'}" stroke-width="1.8"/>
+
+                        <!-- Output S3..S0 -->
+                        <line x1="242" y1="62" x2="282" y2="62" stroke="${st.cOut}" stroke-width="2.5" class="${st.dir==='out'?'wire-flow':''}"/>
+                        <text x="285" y="58" fill="${st.cOut}" font-size="9.5" font-weight="bold">S3..S0</text>
+                        <text x="285" y="72" fill="${st.cOut}" font-size="9">${st.outTxt}</text>
+                    </svg>`;
+                }
+
+                case 10: { // Modul 10: Binary-Weighted vs R/2R Ladder DAC
+                    const st = [
+                        { bits: ["0","0","0","0"], bw: "0 V", r2r: "0.000 V", active: false },
+                        { bits: ["0","0","0","1"], bw: "-1 V", r2r: "-0.625 V", active: true },
+                        { bits: ["0","1","0","0"], bw: "-4 V", r2r: "-2.500 V", active: true },
+                        { bits: ["1","0","0","0"], bw: "-8 V", r2r: "-5.000 V", active: true },
+                        { bits: ["1","1","1","1"], bw: "-15 V", r2r: "-9.375 V", active: true }
+                    ][rowIdx];
+                    const labels = ["D3", "D2", "D1", "D0"];
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- 4 Bit Switches -->
+                        ${st.bits.map((b, i) => {
+                            const y = 20 + i * 22;
+                            const col = b === "1" ? HI : LO;
+                            return `
+                                <text x="8" y="${y+4}" fill="${col}" font-size="9.5" font-weight="bold">${labels[i]}=${b}</text>
+                                <line x1="44" y1="${y}" x2="96" y2="${y}" stroke="${col}" stroke-width="2.2" class="${b==='1'?'wire-flow':''}"/>
+                            `;
+                        }).join('')}
+
+                        <!-- Resistor Ladder Network -->
+                        <rect x="96" y="12" width="78" height="86" rx="8" fill="#18181b" stroke="#71717a" stroke-width="1.8"/>
+                        <text x="105" y="50" fill="#e4e4e7" font-size="9.5" font-weight="bold">R-Network</text>
+                        <text x="103" y="65" fill="#a1a1aa" font-size="8.5">BW / R-2R</text>
+
+                        <!-- Summing Line into Inverting Op-Amp -->
+                        <line x1="174" y1="45" x2="205" y2="45" stroke="${st.active?CLK:LO}" stroke-width="2.5" class="${st.active?'wire-flow':''}"/>
+                        <polygon points="205,26 258,55 205,84" fill="#18181b" stroke="#a1a1aa" stroke-width="2"/>
+                        <text x="210" y="49" fill="${ERR}" font-size="11" font-weight="bold">-</text>
+                        <text x="210" y="71" fill="${HI}" font-size="11" font-weight="bold">+</text>
+                        <text x="220" y="59" fill="#fff" font-size="8.5">741</text>
+
+                        <!-- Output Vout -->
+                        <line x1="258" y1="55" x2="285" y2="55" stroke="${st.active?ERR:LO}" stroke-width="2.8" class="${st.active?'wire-flow':''}"/>
+                        <text x="288" y="48" fill="${AMB}" font-size="9.5" font-weight="bold">BW:${st.bw}</text>
+                        <text x="288" y="66" fill="${ERR}" font-size="9.5" font-weight="bold">R2R:${st.r2r}</text>
+                    </svg>`;
+                }
+
+                case 11: { // Modul 11: Fast 8-Bit SAR ADC0804
+                    const st = [
+                        { vin: "0.00 V", bin: "00000000", dec: "0", active: false },
+                        { vin: "0.02 V", bin: "00000001", dec: "1", active: true },
+                        { vin: "2.50 V", bin: "10000000", dec: "128", active: true },
+                        { vin: "5.00 V", bin: "11111111", dec: "255", active: true }
+                    ][rowIdx];
+                    return `
+                    <svg viewBox="0 0 360 110" class="w-full h-full font-mono">
+                        <!-- Analog Vin -->
+                        <line x1="12" y1="44" x2="94" y2="44" stroke="${st.active?AMB:LO}" stroke-width="2.8" class="${st.active?'wire-flow':''}"/>
+                        <text x="12" y="36" fill="${AMB}" font-size="10" font-weight="bold">Vin=${st.vin}</text>
+
+                        <!-- WR Start Pulse -->
+                        <line x1="12" y1="76" x2="94" y2="76" stroke="${CLK}" stroke-width="2" class="wire-flow"/>
+                        <text x="12" y="90" fill="${CLK}" font-size="8.5">WR=0 (Start)</text>
+
+                        <!-- ADC0804 SAR Block -->
+                        <rect x="95" y="18" width="110" height="74" rx="10" fill="#18181b" stroke="#a1a1aa" stroke-width="2"/>
+                        <text x="118" y="48" fill="#fff" font-size="11" font-weight="bold">ADC0804</text>
+                        <text x="112" y="64" fill="${CLK}" font-size="8.5">SAR 8-Bit Clock</text>
+
+                        <!-- 8-Bit Digital Bus DB7..DB0 -->
+                        <line x1="205" y1="55" x2="245" y2="55" stroke="${st.active?HI:LO}" stroke-width="3" class="${st.active?'wire-flow':''}"/>
+                        <rect x="246" y="26" width="104" height="58" rx="8" fill="#18181b" stroke="${st.active?HI:'#3f3f46'}" stroke-width="1.8"/>
+                        <text x="256" y="44" fill="#a1a1aa" font-size="8.5">DB7 ....... DB0</text>
+                        <text x="255" y="61" fill="${st.active?HI:'#e4e4e7'}" font-size="11" font-weight="bold">${st.bin}</text>
+                        <text x="256" y="76" fill="${CLK}" font-size="9">Desimal: ${st.dec}</text>
+                    </svg>`;
+                }
+
+                default:
+                    return '';
+            }
         }
 
         // Switch Knowledge Tab Inside a Slide
